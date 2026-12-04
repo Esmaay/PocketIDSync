@@ -22,14 +22,14 @@ repositories {
     mavenCentral()
     mavenLocal()
 
-    maven("https://nexus.velocitypowered.com/repository/maven-public/")
+    maven("https://repo.papermc.io/repository/maven-public/")
     maven(url = "https://jitpack.io")
 }
 
 dependencies {
     compileOnly("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.4")
-    implementation("redis.clients:jedis:5.2.0")
+    implementation("redis.clients:jedis:8.1.0")
 
     annotationProcessor("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
 

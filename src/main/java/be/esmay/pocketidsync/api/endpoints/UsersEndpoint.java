@@ -63,6 +63,7 @@ public class UsersEndpoint extends BaseEndpoint {
         Map<String, Object> values = Map.of(
                 "disabled", false,
                 "email", email,
+                "emailVerified", true,
                 "firstName", player.getUsername(),
                 "isAdmin", false,
                 "displayName", player.getUsername(),

@@ -22,9 +22,9 @@ import net.luckperms.api.model.user.User;
 import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.types.InheritanceNode;
 import org.slf4j.Logger;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.ConnectionPoolConfig;
+import redis.clients.jedis.DefaultJedisClientConfig;
+import redis.clients.jedis.RedisClient;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -59,8 +59,14 @@ public final class PocketIDSyncPlugin {
     private final List<UserGroup> groups = new ArrayList<>();
     private final Map<UUID, String> userIdCache = new HashMap<>();
 
-    private JedisPool luckpermsRedisPool;
-    private LuckpermsChannel luckpermsChannel;
+    private static final String LUCKPERMS_CHANNEL = "luckperms:update";
+    private static final long REDIS_RETRY_MIN_MILLIS = 1_000;
+    private static final long REDIS_RETRY_MAX_MILLIS = 30_000;
+
+    private RedisClient luckpermsRedisClient;
+    private volatile LuckpermsChannel luckpermsChannel;
+    private volatile boolean running;
+    private Thread luckpermsSubscriberThread;
 
     @Inject
     public PocketIDSyncPlugin(ProxyServer proxyServer, Logger logger, @DataDirectory Path dataDirectory) {
@@ -127,11 +133,11 @@ public final class PocketIDSyncPlugin {
         PocketIDCommand pocketIDCommand = new PocketIDCommand(this);
         commandManager.register(commandMeta, pocketIDCommand);
 
-        this.luckpermsRedisPool = this.setupRedisPool(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisPassword());
-        CompletableFuture.runAsync(() -> {
-            Jedis jedis = this.luckpermsRedisPool.getResource();
-            jedis.subscribe(this.luckpermsChannel = new LuckpermsChannel(this), "luckperms:update");
-        });
+        this.luckpermsRedisClient = this.setupRedisClient(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisPassword());
+        this.running = true;
+        this.luckpermsSubscriberThread = new Thread(this::runLuckpermsSubscriber, "PocketIDSync-LuckPerms-Redis");
+        this.luckpermsSubscriberThread.setDaemon(true);
+        this.luckpermsSubscriberThread.start();
 
         this.logger.info("PocketIDSync plugin initialized successfully.");
     }
@@ -140,21 +146,98 @@ public final class PocketIDSyncPlugin {
     public void onProxyShutdown(ProxyShutdownEvent event) {
         this.logger.info("Shutting down PocketIDSync plugin...");
 
+        this.running = false;
+
+        LuckpermsChannel channel = this.luckpermsChannel;
+        if (channel != null && channel.isSubscribed()) {
+            try {
+                channel.unsubscribe();
+            } catch (Exception exception) {
+                this.logger.debug("Could not unsubscribe from {} cleanly.", LUCKPERMS_CHANNEL, exception);
+            }
+        }
+
+        if (this.luckpermsSubscriberThread != null) {
+            this.luckpermsSubscriberThread.interrupt();
+        }
+
+        if (this.luckpermsRedisClient != null) {
+            this.luckpermsRedisClient.close();
+        }
+
         this.pocketID = null;
 
         this.logger.info("PocketIDSync plugin shut down successfully.");
     }
 
-    private JedisPool setupRedisPool(String hostName, int port, String password) {
-        JedisPoolConfig poolConfig = new JedisPoolConfig();
+    /**
+     * Keeps a subscription to the LuckPerms update channel open for as long as the plugin runs.
+     * subscribe() blocks until the connection drops (for example when Redis/Valkey restarts),
+     * so this loop resubscribes with exponential backoff instead of going silent.
+     */
+    private void runLuckpermsSubscriber() {
+        long retryDelay = REDIS_RETRY_MIN_MILLIS;
+
+        while (this.running) {
+            long startedAt = System.currentTimeMillis();
+
+            try {
+                // A fresh JedisPubSub per attempt, so no state is carried over from a broken connection.
+                this.luckpermsChannel = new LuckpermsChannel(this);
+                this.luckpermsRedisClient.subscribe(this.luckpermsChannel, LUCKPERMS_CHANNEL);
+            } catch (Exception exception) {
+                if (!this.running) break;
+
+                this.logger.warn("Lost the Redis subscription to {}: {}", LUCKPERMS_CHANNEL, exception.getMessage());
+            }
+
+            if (!this.running) break;
+
+            // The subscription held for a while, so this is a fresh outage: start the backoff over.
+            if (System.currentTimeMillis() - startedAt > REDIS_RETRY_MAX_MILLIS) {
+                retryDelay = REDIS_RETRY_MIN_MILLIS;
+            }
+
+            this.logger.info("Resubscribing to {} in {} ms...", LUCKPERMS_CHANNEL, retryDelay);
+
+            try {
+                Thread.sleep(retryDelay);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+
+            retryDelay = Math.min(retryDelay * 2, REDIS_RETRY_MAX_MILLIS);
+        }
+    }
+
+    private RedisClient setupRedisClient(String hostName, int port, String password) {
+        ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
         poolConfig.setMaxTotal(10);
         poolConfig.setMaxIdle(5);
         poolConfig.setMinIdle(1);
 
-        JedisPool jedisPool = new JedisPool(poolConfig, hostName, port, 0, password);
-        this.getLogger().info("Connected to Redis server at {}:{}", hostName, port);
+        // A finite socket timeout bounds the handshake, so a server that accepts TCP but never answers
+        // cannot hang proxy startup. Subscriptions use the blocking socket timeout instead, which stays
+        // at 0 (infinite) because the pub/sub connection sits idle between LuckPerms updates.
+        DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder()
+                .connectionTimeoutMillis(5000)
+                .socketTimeoutMillis(5000)
+                .blockingSocketTimeoutMillis(0);
 
-        return jedisPool;
+        if (password != null && !password.isBlank()) {
+            clientConfig.password(password);
+        }
+
+        RedisClient redisClient = RedisClient.builder()
+                .hostAndPort(hostName, port)
+                .clientConfig(clientConfig.build())
+                .poolConfig(poolConfig)
+                .build();
+
+        this.getLogger().info("Using Redis server at {}:{}", hostName, port);
+
+        return redisClient;
     }
 
     private UserGroup getUserGroupByName(String name) {

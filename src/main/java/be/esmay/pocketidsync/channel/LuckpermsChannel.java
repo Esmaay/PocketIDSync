@@ -14,6 +14,11 @@ public final class LuckpermsChannel extends JedisPubSub {
     private final PocketIDSyncPlugin plugin;
 
     @Override
+    public void onSubscribe(String channel, int subscribedChannels) {
+        this.plugin.getLogger().info("Subscribed to Redis channel {}.", channel);
+    }
+
+    @Override
     public void onMessage(String channel, String message) {
         if (!channel.equals("luckperms:update")) return;
 

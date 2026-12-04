@@ -19,6 +19,7 @@ public class User {
 
     private String id;
     private String email;
+    private boolean emailVerified;
     private String username;
     private String firstName;
     private String lastName;
