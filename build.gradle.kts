@@ -29,7 +29,7 @@ repositories {
 dependencies {
     compileOnly("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.4")
-    implementation("redis.clients:jedis:5.2.0")
+    implementation("redis.clients:jedis:8.1.0")
 
     annotationProcessor("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
 

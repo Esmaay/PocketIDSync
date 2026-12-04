@@ -22,9 +22,9 @@ import net.luckperms.api.model.user.User;
 import net.luckperms.api.node.NodeType;
 import net.luckperms.api.node.types.InheritanceNode;
 import org.slf4j.Logger;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.ConnectionPoolConfig;
+import redis.clients.jedis.DefaultJedisClientConfig;
+import redis.clients.jedis.RedisClient;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -59,7 +59,7 @@ public final class PocketIDSyncPlugin {
     private final List<UserGroup> groups = new ArrayList<>();
     private final Map<UUID, String> userIdCache = new HashMap<>();
 
-    private JedisPool luckpermsRedisPool;
+    private RedisClient luckpermsRedisClient;
     private LuckpermsChannel luckpermsChannel;
 
     @Inject
@@ -127,11 +127,9 @@ public final class PocketIDSyncPlugin {
         PocketIDCommand pocketIDCommand = new PocketIDCommand(this);
         commandManager.register(commandMeta, pocketIDCommand);
 
-        this.luckpermsRedisPool = this.setupRedisPool(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisPassword());
-        CompletableFuture.runAsync(() -> {
-            Jedis jedis = this.luckpermsRedisPool.getResource();
-            jedis.subscribe(this.luckpermsChannel = new LuckpermsChannel(this), "luckperms:update");
-        });
+        this.luckpermsRedisClient = this.setupRedisClient(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisPassword());
+        this.luckpermsChannel = new LuckpermsChannel(this);
+        CompletableFuture.runAsync(() -> this.luckpermsRedisClient.subscribe(this.luckpermsChannel, "luckperms:update"));
 
         this.logger.info("PocketIDSync plugin initialized successfully.");
     }
@@ -140,21 +138,43 @@ public final class PocketIDSyncPlugin {
     public void onProxyShutdown(ProxyShutdownEvent event) {
         this.logger.info("Shutting down PocketIDSync plugin...");
 
+        if (this.luckpermsChannel != null && this.luckpermsChannel.isSubscribed()) {
+            this.luckpermsChannel.unsubscribe();
+        }
+
+        if (this.luckpermsRedisClient != null) {
+            this.luckpermsRedisClient.close();
+        }
+
         this.pocketID = null;
 
         this.logger.info("PocketIDSync plugin shut down successfully.");
     }
 
-    private JedisPool setupRedisPool(String hostName, int port, String password) {
-        JedisPoolConfig poolConfig = new JedisPoolConfig();
+    private RedisClient setupRedisClient(String hostName, int port, String password) {
+        ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
         poolConfig.setMaxTotal(10);
         poolConfig.setMaxIdle(5);
         poolConfig.setMinIdle(1);
 
-        JedisPool jedisPool = new JedisPool(poolConfig, hostName, port, 0, password);
-        this.getLogger().info("Connected to Redis server at {}:{}", hostName, port);
+        // Socket timeout 0 (infinite): the pub/sub connection sits idle between LuckPerms updates.
+        DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder()
+                .connectionTimeoutMillis(5000)
+                .socketTimeoutMillis(0);
 
-        return jedisPool;
+        if (password != null && !password.isBlank()) {
+            clientConfig.password(password);
+        }
+
+        RedisClient redisClient = RedisClient.builder()
+                .hostAndPort(hostName, port)
+                .clientConfig(clientConfig.build())
+                .poolConfig(poolConfig)
+                .build();
+
+        this.getLogger().info("Using Redis server at {}:{}", hostName, port);
+
+        return redisClient;
     }
 
     private UserGroup getUserGroupByName(String name) {
