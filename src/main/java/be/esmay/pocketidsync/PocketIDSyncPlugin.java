@@ -217,10 +217,13 @@ public final class PocketIDSyncPlugin {
         poolConfig.setMaxIdle(5);
         poolConfig.setMinIdle(1);
 
-        // Socket timeout 0 (infinite): the pub/sub connection sits idle between LuckPerms updates.
+        // A finite socket timeout bounds the handshake, so a server that accepts TCP but never answers
+        // cannot hang proxy startup. Subscriptions use the blocking socket timeout instead, which stays
+        // at 0 (infinite) because the pub/sub connection sits idle between LuckPerms updates.
         DefaultJedisClientConfig.Builder clientConfig = DefaultJedisClientConfig.builder()
                 .connectionTimeoutMillis(5000)
-                .socketTimeoutMillis(0);
+                .socketTimeoutMillis(5000)
+                .blockingSocketTimeoutMillis(0);
 
         if (password != null && !password.isBlank()) {
             clientConfig.password(password);
