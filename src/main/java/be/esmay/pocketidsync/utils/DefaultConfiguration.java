@@ -18,6 +18,7 @@ public final class DefaultConfiguration extends ConfigurateConfig {
 
     private final String luckpermsRedisHost;
     private final int luckpermsRedisPort;
+    private final String luckpermsRedisUsername;
     private final String luckpermsRedisPassword;
 
     private final String registerAccountMessage;
@@ -42,6 +43,7 @@ public final class DefaultConfiguration extends ConfigurateConfig {
 
         this.luckpermsRedisHost = this.rootNode.node("luckperms", "redis", "host").getString("localhost");
         this.luckpermsRedisPort = this.rootNode.node("luckperms", "redis", "port").getInt(6379);
+        this.luckpermsRedisUsername = this.rootNode.node("luckperms", "redis", "username").getString("");
         this.luckpermsRedisPassword = this.rootNode.node("luckperms", "redis", "password").getString("");
 
         this.registerAccountMessage = this.rootNode.node("messages", "register-account").getString("<red>Welcome to the Staff team! Please create a PocketID account using /pocketid <email>.");

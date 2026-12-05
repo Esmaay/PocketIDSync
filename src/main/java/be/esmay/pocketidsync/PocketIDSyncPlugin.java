@@ -133,7 +133,7 @@ public final class PocketIDSyncPlugin {
         PocketIDCommand pocketIDCommand = new PocketIDCommand(this);
         commandManager.register(commandMeta, pocketIDCommand);
 
-        this.luckpermsRedisClient = this.setupRedisClient(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisPassword());
+        this.luckpermsRedisClient = this.setupRedisClient(this.defaultConfiguration.getLuckpermsRedisHost(), this.defaultConfiguration.getLuckpermsRedisPort(), this.defaultConfiguration.getLuckpermsRedisUsername(), this.defaultConfiguration.getLuckpermsRedisPassword());
         this.running = true;
         this.luckpermsSubscriberThread = new Thread(this::runLuckpermsSubscriber, "PocketIDSync-LuckPerms-Redis");
         this.luckpermsSubscriberThread.setDaemon(true);
@@ -211,7 +211,7 @@ public final class PocketIDSyncPlugin {
         }
     }
 
-    private RedisClient setupRedisClient(String hostName, int port, String password) {
+    private RedisClient setupRedisClient(String hostName, int port, String username, String password) {
         ConnectionPoolConfig poolConfig = new ConnectionPoolConfig();
         poolConfig.setMaxTotal(10);
         poolConfig.setMaxIdle(5);
@@ -224,6 +224,10 @@ public final class PocketIDSyncPlugin {
                 .connectionTimeoutMillis(5000)
                 .socketTimeoutMillis(5000)
                 .blockingSocketTimeoutMillis(0);
+
+        if (username != null && !username.isBlank()) {
+            clientConfig.user(username);
+        }
 
         if (password != null && !password.isBlank()) {
             clientConfig.password(password);
